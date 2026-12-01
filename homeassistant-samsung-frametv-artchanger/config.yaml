@@ -1,9 +1,10 @@
 name: "Ryan's Samsung Frame TV Art Changer"
 description: "Automatically downloads and displays artwork on your Samsung Frame TV from Google Art, Bing Wallpapers, or your local media folder."
-version: "1.0.6"
+version: "1.0.7"
 url: "https://github.com/rdprosser/homeassistant-addons/"
 slug: "hass-frametv-artchanger"
 init: false
+homeassistant_api: true
 startup: once
 boot: manual
 arch:
@@ -22,6 +23,7 @@ options:
   bing_wallpapers: false
   media_folder: false
   same_image: false
+  theme: ""
 schema:
   tv: "str?"
   google_art: "bool?"
@@ -29,4 +31,5 @@ schema:
   bing_wallpapers: "bool?"
   media_folder: "bool?"
   same_image: "bool?"
+  theme: "str?"
 # image: vivalatech/{arch}-addon-homeassistant-samsung-frametv-artchanger

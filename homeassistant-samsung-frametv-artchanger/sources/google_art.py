@@ -3,10 +3,72 @@ import random
 import requests
 import subprocess
 import os
+import json
 from io import BytesIO
 from typing import Optional, Tuple, Union, List, Dict
 
+SEARCH_URL = "https://artsandculture.google.com/api/search"
+
+
+def _find_cobjects(node, found):
+    """Walk the nested search response and collect artwork entries."""
+    if isinstance(node, list):
+        if node and node[0] == "stella.common.cobject":
+            found.append(node)
+        else:
+            for child in node:
+                _find_cobjects(child, found)
+    return found
+
+
+def search_theme(theme: str) -> Optional[str]:
+    """Search Google Arts & Culture for a theme and return a random landscape artwork URL."""
+    logging.info(f'Searching Google Arts & Culture for theme: "{theme}"')
+    try:
+        response = requests.get(SEARCH_URL, params={"q": theme, "s": 100, "pt": "asset", "hl": "en"},
+                                headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+        response.raise_for_status()
+        text = response.text
+        if text.startswith(")]}'"):
+            text = text[4:]
+        cobjects = _find_cobjects(json.loads(text), [])
+    except (requests.RequestException, ValueError) as e:
+        logging.error(f"Theme search failed: {str(e)}")
+        return None
+
+    artworks = []
+    for obj in cobjects:
+        link = obj[4] if len(obj) > 4 else None
+        if not isinstance(link, str) or not link.startswith("/asset/"):
+            continue
+        ratio = None
+        try:
+            ratio = float(obj[10][1])
+        except (IndexError, TypeError, ValueError):
+            pass
+        artworks.append((link, ratio, obj[1], obj[2]))
+
+    if not artworks:
+        logging.warning(f'No artworks found for theme "{theme}"')
+        return None
+
+    # The Frame is 16:9, so prefer wide pieces that crop well; fall back to anything.
+    wide = [a for a in artworks if a[1] and a[1] >= 1.2]
+    pool = wide or artworks
+    link, ratio, title, creator = random.choice(pool)
+    logging.info(f'Theme "{theme}": picked "{title}" by {creator} ({len(pool)} candidates, {len(artworks)} results)')
+    return f"https://artsandculture.google.com{link}"
+
+
 def get_image_url(args):
+    theme = (getattr(args, "theme", None) or "").strip()
+    if theme and theme.lower() not in ("random", "none", "unknown", "unavailable"):
+        # Several themes can be given, e.g. "winter, christmas, snow" - one is picked each time.
+        options = [t.strip() for t in theme.split(",") if t.strip()]
+        url = search_theme(random.choice(options))
+        if url:
+            return url
+        logging.info('Falling back to a random Google Art image')
     logging.info('Fetching image list from Google Arts & Culture...')
     json_url = "https://www.gstatic.com/culturalinstitute/tabext/imax_2_2.json"
     try:

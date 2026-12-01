@@ -17,3 +17,6 @@ configuration:
   same_image:
     name: Same Image
     description: Use the same image for all TVs when multiple TVs are specified
+  theme:
+    name: Theme
+    description: Search Google Arts & Culture for this theme (e.g. "winter, christmas"). Leave empty to use the Home Assistant helper input_text.frame_art_theme, or pure random if that is empty too.
