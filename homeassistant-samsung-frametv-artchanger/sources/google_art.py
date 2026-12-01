@@ -21,42 +21,52 @@ def _find_cobjects(node, found):
     return found
 
 
-def search_theme(theme: str) -> Optional[str]:
-    """Search Google Arts & Culture for a theme and return a random landscape artwork URL."""
-    logging.info(f'Searching Google Arts & Culture for theme: "{theme}"')
-    try:
-        response = requests.get(SEARCH_URL, params={"q": theme, "s": 100, "pt": "asset", "hl": "en"},
-                                headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
-        response.raise_for_status()
-        text = response.text
-        if text.startswith(")]}'"):
-            text = text[4:]
-        cobjects = _find_cobjects(json.loads(text), [])
-    except (requests.RequestException, ValueError) as e:
-        logging.error(f"Theme search failed: {str(e)}")
-        return None
-
+def _search(query: str) -> list:
+    response = requests.get(SEARCH_URL, params={"q": query, "s": 100, "pt": "asset", "hl": "en"},
+                            headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    response.raise_for_status()
+    text = response.text
+    if text.startswith(")]}'"):
+        text = text[4:]
     artworks = []
-    for obj in cobjects:
+    for obj in _find_cobjects(json.loads(text), []):
         link = obj[4] if len(obj) > 4 else None
         if not isinstance(link, str) or not link.startswith("/asset/"):
             continue
-        ratio = None
         try:
             ratio = float(obj[10][1])
         except (IndexError, TypeError, ValueError):
-            pass
-        artworks.append((link, ratio, obj[1], obj[2]))
+            ratio = None
+        artworks.append((link, ratio, obj[1] or "", obj[2] or "unknown artist"))
+    return artworks
+
+
+def search_theme(theme: str) -> Optional[str]:
+    """Search Google Arts & Culture for paintings matching a theme and return a random wide one."""
+    logging.info(f'Searching Google Arts & Culture for theme: "{theme}"')
+    try:
+        # Asking for paintings keeps out museum objects (e.g. a "Winter Cap" hat).
+        artworks = _search(f"{theme} painting")
+        if not artworks:
+            artworks = _search(theme)
+    except (requests.RequestException, ValueError) as e:
+        logging.error(f"Theme search failed: {str(e)}")
+        return None
 
     if not artworks:
         logging.warning(f'No artworks found for theme "{theme}"')
         return None
 
-    # The Frame is 16:9, so prefer wide pieces that crop well; fall back to anything.
-    wide = [a for a in artworks if a[1] and a[1] >= 1.2]
-    pool = wide or artworks
+    # The Frame is 16:9, so prefer wide pieces that crop well.
+    wide = [a for a in artworks if a[1] and a[1] >= 1.2] or artworks
+    # Prefer pieces whose title names the theme ("Hunters in the Snow (Winter)"),
+    # since "painting" searches also return loosely related works.
+    words = [w for w in theme.lower().replace("-", " ").split() if len(w) >= 3]
+    on_theme = [a for a in wide if any(w in a[2].lower() for w in words)]
+    pool = on_theme if len(on_theme) >= 3 else wide
     link, ratio, title, creator = random.choice(pool)
-    logging.info(f'Theme "{theme}": picked "{title}" by {creator} ({len(pool)} candidates, {len(artworks)} results)')
+    logging.info(f'Theme "{theme}": picked "{title}" by {creator} '
+                 f'({len(on_theme)} titled on-theme, {len(wide)} wide, {len(artworks)} results)')
     return f"https://artsandculture.google.com{link}"
 
 
