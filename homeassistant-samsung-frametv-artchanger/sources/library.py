@@ -200,8 +200,13 @@ def get_image_url(args):
         # Mostly true-to-season pieces, sometimes a season-less one for variety.
         pool = exact if exact and (random.random() < 0.75 or not anys) else (anys or exact)
     if moody:
+        # Only narrow to the dark pieces when there are enough of them to rotate through;
+        # otherwise favour them by ordering instead of excluding the rest.
         dark = [e for e in pool if e.get('moody', True)]
-        pool = dark or pool
+        if len(dark) >= 6:
+            pool = dark
+        else:
+            pool = sorted(pool, key=lambda e: -e.get('mood', 0))[:max(6, len(dark))]
     if keywords:
         hits = [e for e in pool if museum._has_any(f"{e.get('title', '')} {e.get('artist', '')}", keywords)]
         pool = hits or pool
