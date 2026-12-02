@@ -2,6 +2,21 @@ configuration:
   tv:
     name: IP Address of the Samsung The Frame
     description: Please make sure the IP address of the Frame is static
+  museum:
+    name: Museum landscapes
+    description: Landscape paintings (no photos, no people) from the Art Institute of Chicago, Cleveland Museum of Art and The Met. Never repeats until all have been shown.
+  library:
+    name: Landscape library
+    description: Use the season-tagged library in /media/frame/library (fill it with the dashboard's Build library button).
+  season:
+    name: Season
+    description: Leave empty to use the helper input_select.frame_art_season, or the current season by date.
+  moody:
+    name: Moody
+    description: Prefer dark, dramatic paintings (storms, dusk, moonlight, mist) over bright ones.
+  library_size:
+    name: Library size
+    description: How many paintings per season the library builder aims for.
   google_art: 
     name: Google Art
     description: Download a random image from Google Art
@@ -19,4 +34,4 @@ configuration:
     description: Use the same image for all TVs when multiple TVs are specified
   theme:
     name: Theme
-    description: Search Google Arts & Culture for this theme (e.g. "winter, christmas"). Leave empty to use the Home Assistant helper input_text.frame_art_theme, or pure random if that is empty too.
+    description: Keywords such as "winter, storm, sea". A season word picks that season; other words favour matching titles. Leave empty to use the helper input_text.frame_art_theme.

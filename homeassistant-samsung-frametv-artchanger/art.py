@@ -9,7 +9,7 @@ import random
 sys.path.append('../')
 
 from samsungtvws import SamsungTVWS
-from sources import bing_wallpapers, google_art, media_folder
+from sources import bing_wallpapers, google_art, media_folder, museum, library
 from utils.utils import Utils
 
 # Add command line argument parsing
@@ -22,13 +22,18 @@ parser.add_argument('--google-art', action='store_true', help='Download and uplo
 parser.add_argument('--download-high-res', action='store_true', help='Download high resolution image using dezoomify-rs')
 parser.add_argument('--bing-wallpapers', action='store_true', help='Download and upload image from Bing Wallpapers')
 parser.add_argument('--media-folder', action='store_true', help='Use images from the local media folder')
-parser.add_argument('--theme', default='', help='Search Google Arts & Culture for this theme (comma-separate several)')
+parser.add_argument('--theme', default='', help='Theme keywords, comma-separated (a season word picks that season)')
+parser.add_argument('--museum', action='store_true', help='Landscape paintings from museum open-access collections')
+parser.add_argument('--library', action='store_true', help='Use the season-tagged landscape library in /media/frame/library')
+parser.add_argument('--season', default='auto', help='auto, winter, spring, summer, autumn or any')
+parser.add_argument('--moody', action='store_true', help='Prefer dark, dramatic paintings')
+parser.add_argument('--build-library', type=int, default=0, help='Fill the library up to N paintings per season first')
 parser.add_argument('--debugimage', action='store_true', help='Save downloaded and resized images for inspection')
 
 args = parser.parse_args()
 
 # Set the path to the file that will store the list of uploaded filenames
-upload_list_path = 'uploaded_files.json'
+upload_list_path = '/data/uploaded_files.json' if os.path.isdir('/data') else 'uploaded_files.json'
 
 # Load the list of uploaded filenames from the file
 if os.path.isfile(upload_list_path):
@@ -40,7 +45,15 @@ else:
 # Increase debug level
 logging.basicConfig(level=logging.INFO)
 
+if args.build_library > 0:
+    logging.info(f'Building the landscape library: up to {args.build_library} paintings per season')
+    library.build(per_season=args.build_library, moody=args.moody)
+
 sources = []
+if args.museum:
+    sources.append(museum)
+if args.library:
+    sources.append(library)
 if args.bing_wallpapers:
     sources.append(bing_wallpapers)
 if args.google_art:
@@ -49,7 +62,7 @@ if args.media_folder:
     sources.append(media_folder)
 
 if not sources:
-    logging.error('No image source specified. Please use --google-art, --bing-wallpapers, or --media-folder')
+    logging.error('No image source specified. Please use --museum, --library, --google-art, --bing-wallpapers, or --media-folder')
     sys.exit(1)
 
 tvip = args.tvip.split(',') if args.tvip else []
@@ -90,10 +103,16 @@ def process_tv(tv_ip: str, image_data: BytesIO, file_type: str, image_url: str, 
             tv.art().select_image(remote_filename, show=True)
 
 def get_image_for_tv(tv_ip: str):
-    selected_source = random.choice(sources)
-    logging.info(f'Selected source: {selected_source.__name__}')
-
-    image_url = selected_source.get_image_url(args)
+    order = random.sample(sources, len(sources))
+    image_url = None
+    for selected_source in order:
+        logging.info(f'Selected source: {selected_source.__name__}')
+        image_url = selected_source.get_image_url(args)
+        if image_url:
+            break
+        logging.info(f'{selected_source.__name__} gave nothing, trying the next source')
+    if not image_url:
+        return None, None, None, None, None
     remote_filename = utils.get_remote_filename(image_url, selected_source.__name__, tv_ip)
 
     if remote_filename:
@@ -109,7 +128,10 @@ def get_image_for_tv(tv_ip: str):
     resized_image_data = utils.resize_and_crop_image(image_data)
 
     save_debug_image(resized_image_data, f'debug_{selected_source.__name__}_resized.jpg')
-    export_for_home_assistant(resized_image_data)
+    meta = dict(getattr(selected_source, 'last_meta', None) or {})
+    meta.setdefault('source', selected_source.__name__.split('.')[-1])
+    meta.setdefault('key', image_url)
+    export_for_home_assistant(resized_image_data, meta)
 
     return resized_image_data, file_type, image_url, None, selected_source.__name__
 
@@ -119,7 +141,7 @@ def save_debug_image(image_data: BytesIO, filename: str) -> None:
             f.write(image_data.getvalue())
         logging.info(f'Debug image saved as {filename}')
 
-def export_for_home_assistant(image_data: BytesIO) -> None:
+def export_for_home_assistant(image_data: BytesIO, meta: dict) -> None:
     try:
         export_dir = '/homeassistant/www'
         export_path = f'{export_dir}/frame-current.jpg'
@@ -128,8 +150,14 @@ def export_for_home_assistant(image_data: BytesIO) -> None:
 
         with open(export_path, 'wb') as f:
             f.write(image_data.getvalue())
+        import re, time
+        label = ' - '.join(x for x in (meta.get('title'), meta.get('artist')) if x) or time.strftime('frame-%Y%m%d-%H%M')
+        meta['save_name'] = re.sub(r'[^\w\s.,()-]', '', label, flags=re.UNICODE).strip()[:120] + '.jpg'
+        meta['shown_at'] = time.strftime('%Y-%m-%dT%H:%M:%S')
+        with open(f'{export_dir}/frame-current.json', 'w') as f:
+            json.dump(meta, f, ensure_ascii=False)
 
-        logging.info(f'Exported current art image to {export_path}')
+        logging.info(f'Exported current art image to {export_path}: {label}')
     except Exception as e:
         logging.error(f'Failed to export current art image for Home Assistant: {e}')
 
