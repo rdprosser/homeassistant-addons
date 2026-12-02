@@ -104,7 +104,7 @@ def _relabel_commons() -> None:
     file names)."""
     items = load_index()
     todo = {int(e['key'][3:]): rel for rel, e in items.items()
-            if (e.get('key') or '').startswith('wc:') and not e.get('labelled')}
+            if (e.get('key') or '').startswith('wc:') and (not e.get('labelled') or '<' in (e.get('title') or ''))}
     if not todo:
         return
     labels = museum.commons_labels(list(todo))
@@ -131,7 +131,7 @@ def _remove_orphans(keep_titles: Optional[List[str]] = None) -> None:
             or museum.text_verdict({'key': e['key'], 'title': e.get('title', ''), 'artist': e.get('artist', ''),
                                     'text': e.get('title', ''), 'tags': [], 'ratio': None}) == 'copy or follower')
         if not failed_rules and e.get('key'):
-            nt = museum.norm_title(e.get('title', ''))
+            nt = museum.same_key(e.get('title', ''), e.get('artist', ''))
             if nt and nt in seen_titles and not kept:
                 failed_rules = True          # same painting twice
             seen_titles.add(nt)
@@ -153,8 +153,9 @@ def counts() -> Dict[str, int]:
 
 
 def _add(items: Dict[str, Dict], rec: Dict, keep: bool = False) -> bool:
-    nt = museum.norm_title(rec.get('title', ''))
-    if not keep and nt and len(nt) > 3 and any(museum.norm_title(e.get('title', '')) == nt for e in items.values()):
+    nt = museum.same_key(rec.get('title', ''), rec.get('artist', ''))
+    if not keep and len(nt) > 4 and any(museum.same_key(e.get('title', ''), e.get('artist', '')) == nt
+                                         for e in items.values()):
         logging.info(f"Library: skipping \"{rec['title']}\", already have it")
         return False
     data = museum.download_full(rec)

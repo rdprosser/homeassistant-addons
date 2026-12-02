@@ -402,10 +402,10 @@ def _clean_commons_title(file_title: str) -> Tuple[str, str]:
 def _commons_label(html: str) -> str:
     """English title from Commons' ObjectName (its 'label QS:Len,"..."' marker), else the
     plain text before any label marker."""
-    m = re.search(r'QS:Len,"([^"]+)"', html or '')
-    if m:
-        return m.group(1).strip()
     text = re.sub(r'<[^>]+>', ' ', html or '')
+    m = re.search(r'QS:Len,"([^"]+)"', text)
+    if m:
+        return re.sub(r'\s+', ' ', m.group(1)).strip()
     text = re.split(r'label QS:', text)[0]
     text = re.sub(r'^\s*\w+:\s*', '', text.strip())  # drop a leading "Dutch:" etc.
     return re.sub(r'\s+', ' ', text).strip()[:120]
@@ -535,6 +535,12 @@ def load_pool(force: bool = False) -> List[Dict]:
 
 COPY_WORDS = ['kopie', 'copy', 'copie', 'replica', 'detail', 'ausschnitt', 'reproduction',
               'style of', 'follower of', 'circle of', 'after ', 'nach ', 'workshop of', 'school of']
+
+
+def same_key(title: str, artist: str) -> str:
+    """Title + artist surname: the same painting even when file names differ."""
+    a = re.sub(r'[^a-zà-ÿ ]+', ' ', (artist or '').lower()).split()
+    return f"{norm_title(title)}|{a[-1] if a else ''}"
 
 
 def norm_title(title: str, artist: str = '') -> str:
