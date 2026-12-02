@@ -32,8 +32,8 @@ DATA_DIR = '/data' if os.path.isdir('/data') else '.'
 POOL_PATH = os.path.join(DATA_DIR, 'museum_pool.json')
 VERDICT_PATH = os.path.join(DATA_DIR, 'museum_verdicts.json')
 POOL_MAX_AGE = 14 * 24 * 3600
-VERDICT_VERSION = 2   # bump when the rules change, so pieces are judged again
-POOL_VERSION = 2
+VERDICT_VERSION = 3   # bump when the rules change, so pieces are judged again
+POOL_VERSION = 3
 
 MIN_RATIO, MAX_RATIO = 1.25, 2.3
 SEASONS = ('winter', 'spring', 'summer', 'autumn')
@@ -199,7 +199,7 @@ def _aic_pool() -> List[Dict]:
             'must_not': [{'terms': {'subject_titles.keyword': AIC_PEOPLE_SUBJECTS}}],
         }},
         'fields': ['id', 'title', 'artist_title', 'date_display', 'image_id', 'subject_titles',
-                   'term_titles', 'thumbnail', 'style_titles'],
+                   'term_titles', 'thumbnail', 'style_titles', 'department_title'],
         'limit': 100,
     }
     for page in range(1, 11):
@@ -216,6 +216,8 @@ def _aic_pool() -> List[Dict]:
             th = a.get('thumbnail') or {}
             w, h = th.get('width'), th.get('height')
             if not a.get('image_id') or not w or not h:
+                continue
+            if a.get('department_title') not in ('Painting and Sculpture of Europe', 'Arts of the Americas'):
                 continue
             text = ' '.join([a.get('title') or '', ' '.join(a.get('subject_titles') or []),
                              ' '.join(a.get('term_titles') or []), th.get('alt_text') or ''])
@@ -290,7 +292,7 @@ def _cma_pool() -> List[Dict]:
 def _met_pool() -> List[Dict]:
     """The Met's search only returns ids; details are fetched when a piece is considered."""
     out = []
-    ids = set()
+    ids: Dict[int, set] = {}
     for dept in (11, 1):  # European Paintings, The American Wing
         for q in ('landscape', 'seascape', 'view of', 'winter', 'snow', 'autumn', 'spring',
                   'summer', 'storm', 'moonlight'):
@@ -305,11 +307,12 @@ def _met_pool() -> List[Dict]:
                     logging.warning(f'The Met search failed: {e}')
                     break
                 batch = j.get('objectIDs') or []
-                ids.update(batch)
+                for oid in batch:
+                    ids.setdefault(oid, set()).add(q)
                 if len(batch) < 100:
                     break
-    for oid in ids:
-        out.append({'key': f'met:{oid}', 'source': 'The Met', 'lazy': True})
+    for oid, qs in ids.items():
+        out.append({'key': f'met:{oid}', 'source': 'The Met', 'lazy': True, 'hint': ' '.join(sorted(qs))})
     logging.info(f'The Met: {len(out)} candidates')
     return out
 
@@ -321,7 +324,7 @@ def _resolve_met(c: Dict) -> Optional[Dict]:
         r.raise_for_status()
         o = r.json()
     except (requests.RequestException, ValueError):
-        return None
+        return {'error': True}
     if not o.get('isPublicDomain') or not o.get('primaryImage'):
         return None
     if 'painting' not in (o.get('classification') or o.get('objectName') or '').lower():
@@ -464,6 +467,8 @@ def judge(c: Dict) -> Optional[Dict]:
 
     if c.get('lazy'):
         resolved = _resolve_met(c)
+        if resolved and resolved.get('error'):
+            return None  # The Met didn't answer; try again another time
         if not resolved:
             return reject('not a public-domain painting')
         c = resolved
@@ -500,12 +505,23 @@ def find(season: str, moody: bool, keywords: List[str], exclude: set, want: int 
         return verdicts.get(k, {}).get('v') == VERDICT_VERSION
     known = [verdicts[c['key']] for c in pool if current(c['key']) and verdicts[c['key']].get('ok')]
     unknown = [c for c in pool if not current(c['key'])]
-    if keywords:
-        def kw(x):
-            return _has_any(f"{x.get('title', '')} {x.get('text', '')} {' '.join(x.get('tags') or [])}",
-                            keywords)
-        known = sorted(known, key=lambda x: not kw(x))
-        unknown = sorted(unknown, key=lambda x: not kw(x))
+    def blob(x):
+        return f"{x.get('title', '')} {x.get('text', '')} {' '.join(x.get('tags') or [])} {x.get('hint', '')}"
+
+    def rank(x):
+        b = blob(x)
+        r = 0
+        if season not in (None, 'any') and _has_any(b, SEASON_WORDS[season] + DESC_SEASON_WORDS[season]):
+            r -= 2
+        if keywords and _has_any(b, keywords):
+            r -= 1
+        if moody and _has_any(b, MOODY_WORDS):
+            r -= 1
+        return r
+
+    known.sort(key=rank)
+    unknown.sort(key=rank)
+    unknown.reverse()  # pop() takes from the end, so the best go last
 
     exact, fallback = [], []
 

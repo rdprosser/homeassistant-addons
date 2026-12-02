@@ -29,7 +29,7 @@ from utils.utils import Utils
 LIB_DIR = '/media/frame/library' if os.path.isdir('/media') else './library'
 INDEX_PATH = os.path.join(LIB_DIR, 'index.json')
 FOLDERS = ('winter', 'spring', 'summer', 'autumn', 'any')
-LIB_VERSION = 2  # libraries built with older tagging rules are cleared and rebuilt
+LIB_VERSION = 3  # libraries built with older tagging rules are cleared and rebuilt
 
 last_meta: Dict = {}
 
