@@ -105,10 +105,18 @@ def _remove_orphans(keep_titles: Optional[List[str]] = None) -> None:
     items = load_index()
     removed = 0
     keep_low = [t.lower() for t in keep_titles or []]
-    for rel, e in list(items.items()):
+    seen_titles: set = set()
+    for rel, e in sorted(items.items(), key=lambda kv: not kv[1].get('keep')):
         kept = e.get('keep') or any(t in (e.get('title') or '').lower() for t in keep_low)
-        failed_rules = bool(e.get('key')) and not kept and museum._has_any(
-            e.get('title', ''), museum.PEOPLE_WORDS + museum.ANIMAL_SUBJECTS)
+        failed_rules = bool(e.get('key')) and not kept and (
+            museum._has_any(e.get('title', ''), museum.PEOPLE_WORDS + museum.ANIMAL_SUBJECTS)
+            or museum.text_verdict({'key': e['key'], 'title': e.get('title', ''), 'artist': e.get('artist', ''),
+                                    'text': e.get('title', ''), 'tags': [], 'ratio': None}) == 'copy or follower')
+        if not failed_rules and e.get('key'):
+            nt = museum.norm_title(e.get('title', ''))
+            if nt and nt in seen_titles and not kept:
+                failed_rules = True          # same painting twice
+            seen_titles.add(nt)
         if (not e.get('key') or failed_rules) and BUILDER_NAME.search(rel):
             try:
                 os.remove(os.path.join(LIB_DIR, rel))
@@ -127,6 +135,10 @@ def counts() -> Dict[str, int]:
 
 
 def _add(items: Dict[str, Dict], rec: Dict, keep: bool = False) -> bool:
+    nt = museum.norm_title(rec.get('title', ''))
+    if not keep and nt and len(nt) > 3 and any(museum.norm_title(e.get('title', '')) == nt for e in items.values()):
+        logging.info(f"Library: skipping \"{rec['title']}\", already have it")
+        return False
     data = museum.download_full(rec)
     if data is None:
         return False

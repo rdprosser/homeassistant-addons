@@ -32,8 +32,8 @@ DATA_DIR = '/data' if os.path.isdir('/data') else '.'
 POOL_PATH = os.path.join(DATA_DIR, 'museum_pool.json')
 VERDICT_PATH = os.path.join(DATA_DIR, 'museum_verdicts.json')
 POOL_MAX_AGE = 14 * 24 * 3600
-VERDICT_VERSION = 4   # bump when the rules change, so pieces are judged again
-POOL_VERSION = 4
+VERDICT_VERSION = 5   # bump when the rules change, so pieces are judged again
+POOL_VERSION = 5
 
 MIN_RATIO, MAX_RATIO = 1.25, 2.3
 SEASONS = ('winter', 'spring', 'summer', 'autumn')
@@ -56,7 +56,9 @@ PEOPLE_WORDS = [
     'kermis', 'carnival', 'regatta', 'parade', 'encampment', 'camp', 'gathering', 'ferry',
     'boating party', 'skate', 'skates', 'children', 'playing', 'party', 'scene of', 'incident of',
     'trappers', 'indians', 'emigrants', 'pioneers', 'sleighing', 'coasting', 'harvest home',
-    'haymaking', 'farmer', 'farmers', 'fishing',
+    'haymaking', 'farmer', 'farmers', 'fishing', 'action', 'naval', 'fleet', 'warship',
+    'vinterliv', 'winterliv', 'ijsvermaak', 'schaatsers', 'eisläufer', 'gloomy day', 'düstere tag',
+    'dutch town', 'village street', 'town',
 ]
 # Descriptions talk about the artist's life ("his father", "the painter"), so only
 # words that describe what is depicted are checked there.
@@ -95,7 +97,8 @@ SEASON_WORDS = {
 ANIMAL_SUBJECTS = ['lion', 'lioness', 'tiger', 'leopard', 'dog', 'hound', 'cat', 'parrot', 'horse',
                    'stallion', 'mare', 'bull', 'ox', 'sheep', 'deer', 'stag', 'fox', 'bird', 'birds',
                    'game', 'still life', 'fruit', 'flowers', 'bouquet', 'cow', 'cattle', 'goose',
-                   'geese', 'oies', 'study of a', 'cotton']
+                   'geese', 'oies', 'study of a', 'cotton', 'boar', 'boars', 'wolf', 'wolves', 'wild im',
+                   'hare', 'rabbit', 'pheasant', 'crows', 'ravens', 'magpie']
 LANDSCAPE_WORDS = ['landscape', 'view', 'valley', 'river', 'lake', 'mountain', 'forest', 'woods',
                    'sea', 'coast', 'harbor', 'harbour', 'field', 'meadow', 'hills', 'storm',
                    'moonlight', 'sunset', 'marsh', 'pond', 'waterfall', 'trees', 'road', 'village',
@@ -396,6 +399,27 @@ def _clean_commons_title(file_title: str) -> Tuple[str, str]:
     return name, ''
 
 
+def _commons_label(html: str) -> str:
+    """English title from Commons' ObjectName (its 'label QS:Len,"..."' marker), else the
+    plain text before any label marker."""
+    m = re.search(r'QS:Len,"([^"]+)"', html or '')
+    if m:
+        return m.group(1).strip()
+    text = re.sub(r'<[^>]+>', ' ', html or '')
+    text = re.split(r'label QS:', text)[0]
+    text = re.sub(r'^\s*\w+:\s*', '', text.strip())  # drop a leading "Dutch:" etc.
+    return re.sub(r'\s+', ' ', text).strip()[:120]
+
+
+def _commons_artist(html: str) -> str:
+    text = re.sub(r'<[^>]+>', ' ', html or '')
+    text = re.split(r'\(|\n|Description|Date of birth|\s{3,}', text.strip())[0]
+    text = re.sub(r'\s+', ' ', text).strip(' ,;')
+    if not text or len(text) > 60 or re.search(r'unknown|anonymous', text, re.I):
+        return ''
+    return text
+
+
 def _commons_files(cat: str, season: Optional[str], seen: set, out: List[Dict]) -> None:
     cont = {}
     while True:
@@ -403,7 +427,7 @@ def _commons_files(cat: str, season: Optional[str], seen: set, out: List[Dict]) 
                           'gcmtype': 'file', 'gcmlimit': 50, 'prop': 'imageinfo|categories',
                           'iiprop': 'url|size|extmetadata', 'iiurlwidth': 400, 'cllimit': 'max',
                           'clshow': '!hidden',
-                          'iiextmetadatafilter': 'LicenseShortName|Artist|DateTimeOriginal', **cont})
+                          'iiextmetadatafilter': 'LicenseShortName|Artist|DateTimeOriginal|ObjectName', **cont})
         for p in j.get('query', {}).get('pages', []):
             pid = p.get('pageid')
             ii = (p.get('imageinfo') or [{}])[0]
@@ -418,8 +442,12 @@ def _commons_files(cat: str, season: Optional[str], seen: set, out: List[Dict]) 
             if not re.search(r'public domain|\bPD\b|PD-|CC0', lic, re.I):
                 continue
             title, artist = _clean_commons_title(p.get('title', ''))
-            if not artist:
-                artist = re.sub(r'<[^>]+>', '', (meta.get('Artist') or {}).get('value', '')).strip()[:80]
+            label = _commons_label((meta.get('ObjectName') or {}).get('value', ''))
+            if label:
+                title = label
+            meta_artist = _commons_artist((meta.get('Artist') or {}).get('value', ''))
+            if meta_artist:
+                artist = meta_artist
             cats = [c['title'][len('Category:'):].lower() for c in p.get('categories') or []]
             if season and season not in ' '.join(cats):
                 cats.append(f'{season} landscape paintings')
@@ -483,8 +511,24 @@ def load_pool(force: bool = False) -> List[Dict]:
 
 # --------------------------------------------------------------------------- judging a piece
 
+COPY_WORDS = ['kopie', 'copy', 'copie', 'replica', 'detail', 'ausschnitt', 'reproduction',
+              'style of', 'follower of', 'circle of', 'after ', 'nach ', 'workshop of', 'school of']
+
+
+def norm_title(title: str, artist: str = '') -> str:
+    """Key for spotting the same painting twice (copies, variant file names)."""
+    t = re.sub(r'\([^)]*\)', ' ', (title or '').lower())
+    t = re.sub(r'\b(kopie nach|copy after|after|nach|detail|ausschnitt)\b.*', '', t)
+    t = re.sub(r'[^a-zà-ÿ0-9 ]+', ' ', t)
+    t = ' '.join(w for w in t.split() if w not in ('the', 'a', 'an', 'de', 'der', 'die', 'het', 'le', 'la'))
+    return t.strip()
+
+
 def text_verdict(c: Dict) -> Optional[str]:
     """Return a reason to reject based on text, or None if the piece may be used."""
+    who = f"{c.get('title', '')} | {c.get('artist', '')}".lower()
+    if any(w in who for w in COPY_WORDS) or (c.get('artist') or '').lower().startswith(('after', 'style')):
+        return 'copy or follower'
     if any(t in AIC_PEOPLE_SUBJECTS for t in c.get('tags') or []):
         return 'people (tags)'
     if _has_any(c.get('title', ''), PEOPLE_WORDS):
