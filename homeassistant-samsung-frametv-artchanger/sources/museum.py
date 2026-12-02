@@ -472,12 +472,15 @@ def _commons_files(cat: str, season: Optional[str], seen: set, out: List[Dict]) 
                 cats.append(f'{season} landscape paintings')
             orig = ii['url']
             thumb = ii.get('thumburl') or orig
-            big = re.sub(r'/\d+px-', '/3840px-', thumb) if w > 3840 and '/thumb/' in thumb else orig
+            # Wikimedia asks apps to use its standard thumbnail sizes, not originals.
+            sizes = [z for z in (3840, 2560, 1920) if z < w] or [1920]
+            bigs = [re.sub(r'/((?:lossy-)?(?:page\d+-)?)\d+px-', lambda m: f'/{m.group(1)}{z}px-', thumb)
+                    for z in sizes] if '/thumb/' in thumb else []
             date = re.sub(r'<[^>]+>', '', (meta.get('DateTimeOriginal') or {}).get('value', '')).strip()[:40]
             out.append({'key': f'wc:{pid}', 'source': 'Wikimedia Commons', 'title': title,
                         'artist': artist or 'Unknown artist', 'date': date, 'ratio': round(w / h, 3),
                         'text': title + ' ' + ' '.join(cats), 'tags': cats, 'thumb': thumb,
-                        'images': [big, orig] if big != orig else [orig],
+                        'images': bigs[:2] or [orig],
                         'page': ii.get('descriptionurl') or ''})
         if 'continue' not in j:
             return
@@ -657,7 +660,11 @@ def judge(c: Dict) -> Optional[Dict]:
     if why:
         return reject(why)
     try:
-        r = _get(c['thumb'])
+        if c['key'].startswith('wc:'):
+            time.sleep(0.5)
+            r = requests.get(c['thumb'], headers=COMMONS_UA, timeout=30)
+        else:
+            r = _get(c['thumb'])
         r.raise_for_status()
         img = Image.open(BytesIO(r.content))
         stats = image_stats(img)
@@ -788,6 +795,35 @@ def find_by_title(title: str) -> Optional[Dict]:
 
 
 def download_full(rec: Dict) -> Optional[BytesIO]:
+    images = list(rec.get('images') or [])
+    if rec.get('key', '').startswith('wc:'):
+        # Rebuild the URL list for records judged before thumbnail sizes were used.
+        thumb = rec.get('thumb') or ''
+        if '/thumb/' in thumb and not any('/thumb/' in u for u in images):
+            images = [re.sub(r'/((?:lossy-)?(?:page\d+-)?)\d+px-', lambda m: f'/{m.group(1)}{z}px-', thumb)
+                      for z in (3840, 2560, 1920)]
+    for url in images:
+        is_wc = 'wikimedia.org' in url
+        for attempt in range(3):
+            if is_wc:
+                time.sleep(1.5 + attempt * 10)
+            try:
+                r = requests.get(url, timeout=120, headers=COMMONS_UA if is_wc else UA)
+                if r.status_code == 429:
+                    continue
+                if r.status_code in (400, 404, 500):
+                    break      # e.g. thumbnail size larger than the original
+                r.raise_for_status()
+                if 'image' not in r.headers.get('content-type', 'image'):
+                    break
+                return BytesIO(r.content)
+            except requests.RequestException as e:
+                logging.info(f'Download failed for {url[:120]}: {e}')
+                break
+    return None
+
+
+def _download_full_old(rec: Dict) -> Optional[BytesIO]:
     for url in rec.get('images') or []:
         try:
             r = _get(url, timeout=120)
