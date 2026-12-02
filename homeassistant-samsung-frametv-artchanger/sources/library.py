@@ -29,6 +29,7 @@ from utils.utils import Utils
 LIB_DIR = '/media/frame/library' if os.path.isdir('/media') else './library'
 INDEX_PATH = os.path.join(LIB_DIR, 'index.json')
 FOLDERS = ('winter', 'spring', 'summer', 'autumn', 'any')
+LIB_VERSION = 2  # libraries built with older tagging rules are cleared and rebuilt
 
 last_meta: Dict = {}
 
@@ -68,13 +69,31 @@ def load_index() -> Dict[str, Dict]:
 
 def save_index(items: Dict[str, Dict]) -> None:
     os.makedirs(LIB_DIR, exist_ok=True)
-    data = {'updated': time.strftime('%Y-%m-%d %H:%M'),
+    data = {'version': LIB_VERSION, 'updated': time.strftime('%Y-%m-%d %H:%M'),
             'counts': {f: sum(1 for e in items.values() if e['season'] == f) for f in FOLDERS},
             'items': sorted(items.values(), key=lambda e: (e['season'], -e.get('mood', 0)))}
     tmp = INDEX_PATH + '.tmp'
     with open(tmp, 'w') as f:
         json.dump(data, f, indent=1, ensure_ascii=False)
     os.replace(tmp, INDEX_PATH)
+
+
+def _reset_if_outdated() -> None:
+    try:
+        with open(INDEX_PATH, 'r') as f:
+            version = json.load(f).get('version', 1)
+    except (OSError, ValueError):
+        return  # no library yet
+    if version >= LIB_VERSION:
+        return
+    logging.info('Library: built with older season rules, clearing it to rebuild')
+    for folder in FOLDERS:
+        d = os.path.join(LIB_DIR, folder)
+        if os.path.isdir(d):
+            for f in os.listdir(d):
+                if '--' in f and f.lower().endswith('.jpg'):  # only files the builder made
+                    os.remove(os.path.join(d, f))
+    os.remove(INDEX_PATH)
 
 
 def counts() -> Dict[str, int]:
@@ -85,6 +104,7 @@ def counts() -> Dict[str, int]:
 def build(per_season: int = 30, moody: bool = True, max_minutes: int = 40) -> Dict[str, int]:
     """Fill the library up to `per_season` paintings for each season (and for "any")."""
     deadline = time.time() + max_minutes * 60
+    _reset_if_outdated()
     items = load_index()
     have_keys = {e.get('key') for e in items.values() if e.get('key')}
     added = 0

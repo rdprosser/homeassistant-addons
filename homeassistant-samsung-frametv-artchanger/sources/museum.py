@@ -32,6 +32,8 @@ DATA_DIR = '/data' if os.path.isdir('/data') else '.'
 POOL_PATH = os.path.join(DATA_DIR, 'museum_pool.json')
 VERDICT_PATH = os.path.join(DATA_DIR, 'museum_verdicts.json')
 POOL_MAX_AGE = 14 * 24 * 3600
+VERDICT_VERSION = 2   # bump when the rules change, so pieces are judged again
+POOL_VERSION = 2
 
 MIN_RATIO, MAX_RATIO = 1.25, 2.3
 SEASONS = ('winter', 'spring', 'summer', 'autumn')
@@ -85,6 +87,9 @@ SEASON_WORDS = {
                'autumn foliage', 'falling leaves', 'indian summer'],
 }
 
+ANIMAL_SUBJECTS = ['lion', 'lioness', 'tiger', 'leopard', 'dog', 'hound', 'cat', 'parrot', 'horse',
+                   'stallion', 'mare', 'bull', 'ox', 'sheep', 'deer', 'stag', 'fox', 'bird', 'birds',
+                   'game', 'still life', 'fruit', 'flowers', 'bouquet']
 LANDSCAPE_WORDS = ['landscape', 'view', 'valley', 'river', 'lake', 'mountain', 'forest', 'woods',
                    'sea', 'coast', 'harbor', 'harbour', 'field', 'meadow', 'hills', 'storm',
                    'moonlight', 'sunset', 'marsh', 'pond', 'waterfall', 'trees', 'road', 'village',
@@ -183,6 +188,12 @@ def _aic_pool() -> List[Dict]:
                 {'match': {'title': 'landscape'}},
                 {'match': {'term_titles': 'landscapes'}},
                 {'match': {'subject_titles': 'seascapes'}},
+                {'match': {'subject_titles': 'winter'}},
+                {'match': {'subject_titles': 'snow'}},
+                {'match': {'subject_titles': 'autumn'}},
+                {'match': {'subject_titles': 'spring'}},
+                {'match': {'subject_titles': 'summer'}},
+                {'match': {'title': 'winter snow autumn spring summer'}},
             ],
             'minimum_should_match': 1,
             'must_not': [{'terms': {'subject_titles.keyword': AIC_PEOPLE_SUBJECTS}}],
@@ -228,8 +239,8 @@ def _aic_pool() -> List[Dict]:
 def _cma_pool() -> List[Dict]:
     out = []
     seen_ids = set()
-    for q in ('landscape', 'seascape', 'view', 'storm', 'moonlight', 'winter', 'autumn', 'river',
-              'mountains'):
+    for q in ('landscape', 'seascape', 'view', 'storm', 'moonlight', 'winter', 'snow', 'autumn',
+              'spring', 'summer', 'river', 'mountains', 'sunset', 'evening', 'coast'):
         for skip in range(0, 1000, 100):
             try:
                 r = _get('https://openaccess-api.clevelandart.org/api/artworks/',
@@ -281,7 +292,8 @@ def _met_pool() -> List[Dict]:
     out = []
     ids = set()
     for dept in (11, 1):  # European Paintings, The American Wing
-        for q in ('landscape', 'seascape', 'view of'):
+        for q in ('landscape', 'seascape', 'view of', 'winter', 'snow', 'autumn', 'spring',
+                  'summer', 'storm', 'moonlight'):
             for offset in range(0, 2000, 100):
                 try:
                     r = _get('https://collectionapi.metmuseum.org/public/collection/v1.1/search',
@@ -332,7 +344,8 @@ def _resolve_met(c: Dict) -> Optional[Dict]:
 
 def load_pool(force: bool = False) -> List[Dict]:
     cached = _load_json(POOL_PATH, {})
-    if not force and cached.get('items') and time.time() - cached.get('built', 0) < POOL_MAX_AGE:
+    if (not force and cached.get('items') and cached.get('v') == POOL_VERSION
+            and time.time() - cached.get('built', 0) < POOL_MAX_AGE):
         return cached['items']
     logging.info('Building the museum landscape list (takes a minute, then cached for two weeks)...')
     items: List[Dict] = []
@@ -342,7 +355,7 @@ def load_pool(force: bool = False) -> List[Dict]:
         except Exception as e:  # one museum being down must not stop the others
             logging.warning(f'{fn.__name__} failed: {e}')
     if items:
-        _save_json(POOL_PATH, {'built': time.time(), 'items': items})
+        _save_json(POOL_PATH, {'built': time.time(), 'v': POOL_VERSION, 'items': items})
     elif cached.get('items'):
         return cached['items']
     return items
@@ -358,9 +371,11 @@ def text_verdict(c: Dict) -> Optional[str]:
         return 'people (title)'
     if _has_any(c.get('text', ''), PEOPLE_DEPICTED):
         return 'people (description)'
-    text = f"{c.get('title', '')} {c.get('text', '')}"
-    if c['key'].startswith('met:') and not _has_any(text, LANDSCAPE_WORDS + ['landscapes']):
+    text = f"{c.get('title', '')} {c.get('text', '')} {' '.join(c.get('tags') or [])}"
+    if not _has_any(text, LANDSCAPE_WORDS + ['landscapes', 'seascapes', 'seascape']):
         return 'not a landscape'
+    if _has_any(c.get('title', ''), ANIMAL_SUBJECTS):
+        return 'animal subject'
     r = c.get('ratio')
     if r is not None and not (MIN_RATIO <= r <= MAX_RATIO):
         return f'shape {r}'
@@ -390,21 +405,28 @@ def image_stats(img: Image.Image) -> Dict:
             'ratio': round(w / h, 3) if h else None}
 
 
+# In descriptions, season names are often dates ("in the winter of 1870"), so only words
+# that describe what is painted count there.
+DESC_SEASON_WORDS = {
+    'winter': ['snow', 'snowy', 'snow-covered', 'snowfall', 'frozen', 'icy', 'hoarfrost', 'wintry'],
+    'spring': ['blossoms', 'blossoming', 'orchard in bloom', 'springtime'],
+    'summer': ['haystacks', 'wheatfield', 'summer day', 'midsummer'],
+    'autumn': ['autumnal', 'autumn foliage', 'autumn leaves', 'falling leaves', 'fall foliage'],
+}
+
+
 def guess_season(c: Dict, stats: Dict) -> str:
-    text = f"{c.get('title', '')} {' '.join(c.get('tags') or [])} {c.get('text', '')[:400]}"
+    """Season from the title and museum tags, then from depicted-season words in the
+    description. Colours are not used: pale skies look like snow and old varnish
+    looks like autumn leaves."""
     title_tags = f"{c.get('title', '')} {' '.join(c.get('tags') or [])}"
-    for scope in (title_tags, text):
-        hits = [s for s, words in SEASON_WORDS.items() if _has_any(scope, words)]
-        if len(hits) == 1:
-            return hits[0]
-        if len(hits) > 1:
-            return hits[0]
-    if stats.get('snow', 0) > 0.22 and stats.get('sat', 1) < 0.25:
-        return 'winter'
-    if stats.get('warm', 0) > 0.30 and stats.get('green', 0) < 0.12:
-        return 'autumn'
-    if stats.get('green', 0) > 0.30 and stats.get('lum', 0) > 0.35:
-        return 'summer'
+    for s in ('winter', 'autumn', 'spring', 'summer'):
+        if _has_any(title_tags, SEASON_WORDS[s]):
+            return s
+    desc = (c.get('text') or '')[:600]
+    for s in ('winter', 'autumn', 'spring', 'summer'):
+        if _has_any(desc, DESC_SEASON_WORDS[s]):
+            return s
     return 'any'
 
 
@@ -431,12 +453,12 @@ def judge(c: Dict) -> Optional[Dict]:
     Verdicts are cached so each piece is only measured once.
     """
     verdicts = _load_json(VERDICT_PATH, {})
-    if c['key'] in verdicts:
+    if verdicts.get(c['key'], {}).get('v') == VERDICT_VERSION:
         v = verdicts[c['key']]
         return v if v.get('ok') else None
 
     def reject(reason):
-        verdicts[c['key']] = {'ok': False, 'why': reason}
+        verdicts[c['key']] = {'ok': False, 'why': reason, 'v': VERDICT_VERSION}
         _save_json(VERDICT_PATH, verdicts)
         return None
 
@@ -460,7 +482,7 @@ def judge(c: Dict) -> Optional[Dict]:
         return reject(f"shape {stats['ratio']}")
     season = guess_season(c, stats)
     rec = {k: c.get(k) for k in ('key', 'source', 'title', 'artist', 'date', 'images', 'page', 'tags')}
-    rec.update({'ok': True, 'season': season, 'stats': stats, 'mood': mood_score(c, stats),
+    rec.update({'ok': True, 'v': VERDICT_VERSION, 'season': season, 'stats': stats, 'mood': mood_score(c, stats),
                 'moody': is_moody(c, stats, season)})
     verdicts[c['key']] = rec
     _save_json(VERDICT_PATH, verdicts)
@@ -474,8 +496,10 @@ def find(season: str, moody: bool, keywords: List[str], exclude: set, want: int 
     random.shuffle(pool)
     verdicts = _load_json(VERDICT_PATH, {})
     # Already-judged good pieces first (fast), then unjudged ones.
-    known = [verdicts[c['key']] for c in pool if verdicts.get(c['key'], {}).get('ok')]
-    unknown = [c for c in pool if c['key'] not in verdicts]
+    def current(k):
+        return verdicts.get(k, {}).get('v') == VERDICT_VERSION
+    known = [verdicts[c['key']] for c in pool if current(c['key']) and verdicts[c['key']].get('ok')]
+    unknown = [c for c in pool if not current(c['key'])]
     if keywords:
         def kw(x):
             return _has_any(f"{x.get('title', '')} {x.get('text', '')} {' '.join(x.get('tags') or [])}",
