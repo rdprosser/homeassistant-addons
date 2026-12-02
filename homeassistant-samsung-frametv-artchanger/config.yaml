@@ -1,6 +1,6 @@
 name: "Ryan's Samsung Frame TV Art Changer"
 description: "Shows landscape paintings from museum collections and Wikimedia Commons (or Google Art, Bing Wallpapers, your media folder) on your Samsung Frame TV, by season, without repeats."
-version: "1.3.1"
+version: "1.3.2"
 url: "https://github.com/rdprosser/homeassistant-addons/"
 slug: "hass-frametv-artchanger"
 init: false

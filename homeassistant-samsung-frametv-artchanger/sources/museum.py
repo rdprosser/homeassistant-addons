@@ -420,6 +420,25 @@ def _commons_artist(html: str) -> str:
     return text
 
 
+def commons_labels(pageids: List[int]) -> Dict[int, Tuple[str, str]]:
+    """Current (title, artist) for Commons files, from their metadata."""
+    out: Dict[int, Tuple[str, str]] = {}
+    for i in range(0, len(pageids), 50):
+        try:
+            j = _commons_get({'action': 'query', 'pageids': '|'.join(str(p) for p in pageids[i:i + 50]),
+                              'prop': 'imageinfo', 'iiprop': 'extmetadata',
+                              'iiextmetadatafilter': 'Artist|ObjectName'})
+        except (requests.RequestException, ValueError):
+            continue
+        for p in j.get('query', {}).get('pages', []):
+            meta = ((p.get('imageinfo') or [{}])[0].get('extmetadata') or {})
+            title = _commons_label((meta.get('ObjectName') or {}).get('value', ''))
+            artist = _commons_artist((meta.get('Artist') or {}).get('value', ''))
+            ft, fa = _clean_commons_title(p.get('title', ''))
+            out[p['pageid']] = (title or ft, artist or fa)
+    return out
+
+
 def _commons_files(cat: str, season: Optional[str], seen: set, out: List[Dict]) -> None:
     cont = {}
     while True:

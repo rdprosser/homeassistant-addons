@@ -99,6 +99,24 @@ def _reset_if_outdated() -> None:
 BUILDER_NAME = re.compile(r'--(aic|cma|met)\d+\.jpg$')
 
 
+def _relabel_commons() -> None:
+    """Give library pieces from Wikimedia Commons their proper titles (older builds used
+    file names)."""
+    items = load_index()
+    todo = {int(e['key'][3:]): rel for rel, e in items.items()
+            if (e.get('key') or '').startswith('wc:') and not e.get('labelled')}
+    if not todo:
+        return
+    labels = museum.commons_labels(list(todo))
+    for pid, rel in todo.items():
+        if pid in labels:
+            t, a = labels[pid]
+            items[rel].update({'title': t or items[rel]['title'], 'artist': a or items[rel]['artist'],
+                               'labelled': True})
+    save_index(items)
+    logging.info(f'Library: refreshed titles for {len(labels)} Commons paintings')
+
+
 def _remove_orphans(keep_titles: Optional[List[str]] = None) -> None:
     """Delete builder-made files with no metadata (left by an interrupted build), and
     pieces that fail the current people/animal rules unless you asked to keep them."""
@@ -157,7 +175,7 @@ def _add(items: Dict[str, Dict], rec: Dict, keep: bool = False) -> bool:
                   'artist': rec['artist'], 'date': rec.get('date', ''),
                   'source': rec['source'], 'page': rec.get('page', ''),
                   'season': folder, 'mood': rec['mood'], 'moody': rec['moody'],
-                  'brightness': rec['stats']['lum'], 'keep': keep}
+                  'brightness': rec['stats']['lum'], 'keep': keep, 'labelled': True}
     save_index(items)
     logging.info(f"Library + [{folder}] \"{rec['title']}\" by {rec['artist']}{' (kept by request)' if keep else ''}")
     return True
@@ -174,6 +192,7 @@ def build(total: int = 300, moody: bool = True, max_minutes: int = 120,
     deadline = time.time() + max_minutes * 60
     keep_titles = [t.strip() for t in (keep_titles or []) if t.strip()]
     _reset_if_outdated()
+    _relabel_commons()
     _remove_orphans(keep_titles)
     items = load_index()
     have_keys = {e.get('key') for e in items.values() if e.get('key')}
