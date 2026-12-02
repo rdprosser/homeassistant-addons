@@ -32,7 +32,7 @@ DATA_DIR = '/data' if os.path.isdir('/data') else '.'
 POOL_PATH = os.path.join(DATA_DIR, 'museum_pool.json')
 VERDICT_PATH = os.path.join(DATA_DIR, 'museum_verdicts.json')
 POOL_MAX_AGE = 14 * 24 * 3600
-VERDICT_VERSION = 3   # bump when the rules change, so pieces are judged again
+VERDICT_VERSION = 4   # bump when the rules change, so pieces are judged again
 POOL_VERSION = 3
 
 MIN_RATIO, MAX_RATIO = 1.25, 2.3
@@ -51,7 +51,12 @@ PEOPLE_WORDS = [
     'hermit', 'pilgrim', 'pilgrims', 'sportsmen', 'battle', 'market', 'festival',
     'staffage', 'self-portrait', 'washerwomen', 'laundresses', 'milkmaid', 'herdsman',
     'woodcutter', 'woodcutters', 'reapers', 'mowers', 'painter sketching', 'still life',
-    'interior', 'flowers in a vase',
+    'interior', 'flowers in a vase', 'sports', 'sport', 'whaling', 'whalers', 'incident',
+    'school', 'schoolhouse', 'school house', 'hunt', 'hunting', 'sledding', 'games', 'fete',
+    'kermis', 'carnival', 'regatta', 'parade', 'encampment', 'camp', 'gathering', 'ferry',
+    'boating party', 'skate', 'skates', 'children', 'playing', 'party', 'scene of', 'incident of',
+    'trappers', 'indians', 'emigrants', 'pioneers', 'sleighing', 'coasting', 'harvest home',
+    'haymaking', 'farmer', 'farmers', 'fishing',
 ]
 # Descriptions talk about the artist's life ("his father", "the painter"), so only
 # words that describe what is depicted are checked there.
@@ -89,7 +94,8 @@ SEASON_WORDS = {
 
 ANIMAL_SUBJECTS = ['lion', 'lioness', 'tiger', 'leopard', 'dog', 'hound', 'cat', 'parrot', 'horse',
                    'stallion', 'mare', 'bull', 'ox', 'sheep', 'deer', 'stag', 'fox', 'bird', 'birds',
-                   'game', 'still life', 'fruit', 'flowers', 'bouquet']
+                   'game', 'still life', 'fruit', 'flowers', 'bouquet', 'cow', 'cattle', 'goose',
+                   'geese', 'oies', 'study of a', 'cotton']
 LANDSCAPE_WORDS = ['landscape', 'view', 'valley', 'river', 'lake', 'mountain', 'forest', 'woods',
                    'sea', 'coast', 'harbor', 'harbour', 'field', 'meadow', 'hills', 'storm',
                    'moonlight', 'sunset', 'marsh', 'pond', 'waterfall', 'trees', 'road', 'village',

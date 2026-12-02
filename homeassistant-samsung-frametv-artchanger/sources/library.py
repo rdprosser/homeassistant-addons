@@ -104,7 +104,9 @@ def _remove_orphans() -> None:
     items = load_index()
     removed = 0
     for rel, e in list(items.items()):
-        if not e.get('key') and BUILDER_NAME.search(rel):
+        failed_rules = bool(e.get('key')) and museum._has_any(
+            e.get('title', ''), museum.PEOPLE_WORDS + museum.ANIMAL_SUBJECTS)
+        if (not e.get('key') or failed_rules) and BUILDER_NAME.search(rel):
             try:
                 os.remove(os.path.join(LIB_DIR, rel))
                 removed += 1
@@ -112,7 +114,7 @@ def _remove_orphans() -> None:
                 pass
             items.pop(rel)
     if removed:
-        logging.info(f'Library: removed {removed} leftover files from an interrupted build')
+        logging.info(f'Library: removed {removed} files (leftovers, or pieces that fail the current rules)')
         save_index(items)
 
 
