@@ -33,7 +33,7 @@ POOL_PATH = os.path.join(DATA_DIR, 'museum_pool.json')
 VERDICT_PATH = os.path.join(DATA_DIR, 'museum_verdicts.json')
 POOL_MAX_AGE = 14 * 24 * 3600
 VERDICT_VERSION = 4   # bump when the rules change, so pieces are judged again
-POOL_VERSION = 3
+POOL_VERSION = 4
 
 MIN_RATIO, MAX_RATIO = 1.25, 2.3
 SEASONS = ('winter', 'spring', 'summer', 'autumn')
@@ -351,6 +351,117 @@ def _resolve_met(c: Dict) -> Optional[Dict]:
     }
 
 
+COMMONS_API = 'https://commons.wikimedia.org/w/api.php'
+COMMONS_UA = {'User-Agent': 'frametv-artchanger/1.3 (Home Assistant add-on; https://github.com/rdprosser/homeassistant-addons)'}
+# Category -> season it implies (None = no season). Winter first: it is searched deepest.
+COMMONS_ROOTS = [
+    ('Winter landscape paintings', 'winter'), ('Paintings of snowscapes', 'winter'),
+    ('Paintings of winter', 'winter'),
+    ('Autumn landscape paintings', 'autumn'), ('Spring landscape paintings', 'spring'),
+    ('Summer landscape paintings', 'summer'), ('Night landscape paintings', None),
+    ('Moonlight in paintings', None), ('Storms in art', None),
+]
+COMMONS_SKIP_CATS = ['people', 'massacre', 'census', 'adoration', 'allegor', 'cityscape', 'city',
+                     'skating', 'skater', 'hunter', 'sleigh', 'battle', 'calendar', 'christmas night',
+                     'arcimboldo', 'magi', 'nativity', 'brooklyn', 'street', 'town', 'ice cutters',
+                     'minister', 'struggle', 'wolf', 'loup', 'deer', 'rehe', 'elefant', 'horse',
+                     'bal', 'déluge', 'deluge', 'innocents', 'surikov', 'persia', 'perse']
+
+
+def _commons_get(params: Dict) -> Dict:
+    params = dict(params, format='json', formatversion=2)
+    r = requests.get(COMMONS_API, params=params, headers=COMMONS_UA, timeout=40)
+    r.raise_for_status()
+    return r.json()
+
+
+def _commons_subcats(cat: str) -> List[str]:
+    out, cont = [], {}
+    while True:
+        j = _commons_get({'action': 'query', 'list': 'categorymembers', 'cmtitle': f'Category:{cat}',
+                          'cmtype': 'subcat', 'cmlimit': 500, **cont})
+        out += [m['title'][len('Category:'):] for m in j.get('query', {}).get('categorymembers', [])]
+        if 'continue' not in j:
+            return out
+        cont = j['continue']
+
+
+def _clean_commons_title(file_title: str) -> Tuple[str, str]:
+    name = re.sub(r'^File:', '', file_title)
+    name = re.sub(r'\.(jpe?g|png|tiff?)$', '', name, flags=re.I)
+    name = re.sub(r'\s*[-–]\s*(Google Art Project|WGA\d+|DIG\d+|Nationalmuseum|Nasjonalmuseet).*$', '', name)
+    parts = [p.strip() for p in re.split(r'\s+[-–]\s+', name) if p.strip()]
+    if len(parts) >= 2:
+        return parts[1], parts[0]          # "Artist - Title"
+    return name, ''
+
+
+def _commons_files(cat: str, season: Optional[str], seen: set, out: List[Dict]) -> None:
+    cont = {}
+    while True:
+        j = _commons_get({'action': 'query', 'generator': 'categorymembers', 'gcmtitle': f'Category:{cat}',
+                          'gcmtype': 'file', 'gcmlimit': 50, 'prop': 'imageinfo|categories',
+                          'iiprop': 'url|size|extmetadata', 'iiurlwidth': 400, 'cllimit': 'max',
+                          'clshow': '!hidden',
+                          'iiextmetadatafilter': 'LicenseShortName|Artist|DateTimeOriginal', **cont})
+        for p in j.get('query', {}).get('pages', []):
+            pid = p.get('pageid')
+            ii = (p.get('imageinfo') or [{}])[0]
+            if not pid or pid in seen or not ii.get('url'):
+                continue
+            seen.add(pid)
+            w, h = ii.get('width') or 0, ii.get('height') or 0
+            if w < 1500 or not h:
+                continue                    # too small to look good on a 4K screen
+            meta = ii.get('extmetadata') or {}
+            lic = (meta.get('LicenseShortName') or {}).get('value', '')
+            if not re.search(r'public domain|\bPD\b|PD-|CC0', lic, re.I):
+                continue
+            title, artist = _clean_commons_title(p.get('title', ''))
+            if not artist:
+                artist = re.sub(r'<[^>]+>', '', (meta.get('Artist') or {}).get('value', '')).strip()[:80]
+            cats = [c['title'][len('Category:'):].lower() for c in p.get('categories') or []]
+            if season and season not in ' '.join(cats):
+                cats.append(f'{season} landscape paintings')
+            orig = ii['url']
+            thumb = ii.get('thumburl') or orig
+            big = re.sub(r'/\d+px-', '/3840px-', thumb) if w > 3840 and '/thumb/' in thumb else orig
+            date = re.sub(r'<[^>]+>', '', (meta.get('DateTimeOriginal') or {}).get('value', '')).strip()[:40]
+            out.append({'key': f'wc:{pid}', 'source': 'Wikimedia Commons', 'title': title,
+                        'artist': artist or 'Unknown artist', 'date': date, 'ratio': round(w / h, 3),
+                        'text': title + ' ' + ' '.join(cats), 'tags': cats, 'thumb': thumb,
+                        'images': [big, orig] if big != orig else [orig],
+                        'page': ii.get('descriptionurl') or ''})
+        if 'continue' not in j:
+            return
+        cont = j['continue']
+
+
+def _commons_pool() -> List[Dict]:
+    out: List[Dict] = []
+    seen_files: set = set()
+    seen_cats: set = set()
+    for root, season in COMMONS_ROOTS:
+        queue = [(root, 0)]
+        while queue:
+            cat, depth = queue.pop(0)
+            if cat in seen_cats:
+                continue
+            seen_cats.add(cat)
+            try:
+                _commons_files(cat, season, seen_files, out)
+                if depth < (3 if season == 'winter' else 2):
+                    for sub in _commons_subcats(cat):
+                        if not any(w in sub.lower() for w in COMMONS_SKIP_CATS):
+                            queue.append((sub, depth + 1))
+            except (requests.RequestException, ValueError) as e:
+                logging.warning(f'Wikimedia Commons: {cat}: {e}')
+            if len(seen_cats) > 400:
+                break
+    logging.info(f'Wikimedia Commons: {len(out)} public-domain paintings ({len(seen_cats)} categories)')
+    return out
+
+
 def load_pool(force: bool = False) -> List[Dict]:
     cached = _load_json(POOL_PATH, {})
     if (not force and cached.get('items') and cached.get('v') == POOL_VERSION
@@ -358,7 +469,7 @@ def load_pool(force: bool = False) -> List[Dict]:
         return cached['items']
     logging.info('Building the museum landscape list (takes a minute, then cached for two weeks)...')
     items: List[Dict] = []
-    for fn in (_aic_pool, _cma_pool, _met_pool):
+    for fn in (_commons_pool, _aic_pool, _cma_pool, _met_pool):
         try:
             items.extend(fn())
         except Exception as e:  # one museum being down must not stop the others
@@ -378,7 +489,8 @@ def text_verdict(c: Dict) -> Optional[str]:
         return 'people (tags)'
     if _has_any(c.get('title', ''), PEOPLE_WORDS):
         return 'people (title)'
-    if _has_any(c.get('text', ''), PEOPLE_DEPICTED):
+    if _has_any(c.get('text', ''), PEOPLE_DEPICTED + ['skating', 'skaters', 'people', 'men',
+                                                       'sleigh', 'sleighs', 'sledges', 'hunting']):
         return 'people (description)'
     text = f"{c.get('title', '')} {c.get('text', '')} {' '.join(c.get('tags') or [])}"
     if not _has_any(text, LANDSCAPE_WORDS + ['landscapes', 'seascapes', 'seascape']):

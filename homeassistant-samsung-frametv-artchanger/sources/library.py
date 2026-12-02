@@ -177,10 +177,13 @@ def build(total: int = 300, moody: bool = True, max_minutes: int = 120,
         elif not rec:
             logging.warning(f'Library: could not find "{title}" at the museums')
 
-    per_season = max(5, total // 5)
-    for season in ('winter', 'autumn', 'spring', 'summer', 'any'):
+    # The current season (by date) gets a third of the library and is searched first.
+    now = museum.current_season()
+    order = [now] + [x for x in ('winter', 'autumn', 'spring', 'summer') if x != now] + ['any']
+    for season in order:
         have = sum(1 for e in items.values() if e['season'] == season)
-        need = (total - len(items)) if season == 'any' else min(per_season - have, total - len(items))
+        cap = total // 3 if season == now else max(5, total // 6)
+        need = (total - len(items)) if season == 'any' else min(cap - have, total - len(items))
         if need <= 0:
             continue
         logging.info(f'Library: looking for {need} {season} paintings...')
