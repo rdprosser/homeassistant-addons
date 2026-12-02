@@ -88,6 +88,7 @@ def process_tv(tv_ip: str, image_data: BytesIO, file_type: str, image_url: str, 
 
             tv.art().select_image(remote_filename, show=True)
             logging.info(f'Image uploaded and selected on TV at {tv_ip}')
+            log_art_settings(tv)
             uploaded_files.append({
                 'file': image_url,
                 'remote_filename': remote_filename,
@@ -102,6 +103,24 @@ def process_tv(tv_ip: str, image_data: BytesIO, file_type: str, image_url: str, 
         if not args.upload_all:
             logging.info(f'Setting existing image on TV at {tv_ip}, skipping upload')
             tv.art().select_image(remote_filename, show=True)
+
+def log_art_settings(tv) -> None:
+    """Write the TV's Art Mode picture settings to the log (brightness, colour tone, sensor)."""
+    try:
+        settings = tv.art().get_artmode_settings()
+        if isinstance(settings, list):
+            summary = {s.get('item'): s.get('value') for s in settings if isinstance(s, dict)}
+        else:
+            summary = settings
+        logging.info(f'TV Art Mode settings: {json.dumps(summary)}')
+    except Exception as e:
+        logging.info(f'Could not read Art Mode settings ({e}); trying single values')
+        for name in ('get_brightness', 'get_color_temperature', 'get_brightness_sensor_setting'):
+            try:
+                logging.info(f'TV {name[4:]}: {getattr(tv.art(), name)()}')
+            except Exception as e2:
+                logging.info(f'TV {name[4:]}: unavailable ({e2})')
+
 
 def get_image_for_tv(tv_ip: str):
     order = random.sample(sources, len(sources))

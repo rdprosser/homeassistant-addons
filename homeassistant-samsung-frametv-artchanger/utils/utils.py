@@ -9,10 +9,26 @@ class Utils:
         self.check_tv_ip = len(tvips.split(',')) > 1 if tvips else False #only check the tv_ip if there is more than one tv_ip
 
     @staticmethod
+    def to_srgb(img):
+        """Convert to plain sRGB using the image's own colour profile when it has one
+        (Adobe RGB / ProPhoto scans look washed out if the profile is just dropped)."""
+        icc = img.info.get('icc_profile')
+        if icc:
+            try:
+                from PIL import ImageCms
+                src = ImageCms.ImageCmsProfile(BytesIO(icc))
+                dst = ImageCms.createProfile('sRGB')
+                if img.mode not in ('RGB', 'CMYK'):
+                    img = img.convert('RGB')
+                return ImageCms.profileToProfile(img, src, dst, outputMode='RGB')
+            except Exception:
+                pass
+        return img if img.mode == 'RGB' else img.convert('RGB')
+
+    @staticmethod
     def resize_and_crop_image(image_data, target_width=3840, target_height=2160):
         with Image.open(image_data) as img:
-            if img.mode != 'RGB':
-                img = img.convert('RGB')
+            img = Utils.to_srgb(img)
             # Calculate the aspect ratio
             img_ratio = img.width / img.height
             target_ratio = target_width / target_height
