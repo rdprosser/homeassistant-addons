@@ -16,7 +16,10 @@ configuration:
     description: Prefer dark, dramatic paintings (storms, dusk, moonlight, mist) over bright ones.
   library_size:
     name: Library size
-    description: How many paintings per season the library builder aims for.
+    description: How many paintings in total the library builder aims for (each season gets up to a fifth; the rest go to "any").
+  keep_titles:
+    name: Always keep
+    description: Painting titles to add to the library even if they show people, separated by semicolons (e.g. "An Incident of Whaling; Sports on a Frozen River").
   google_art: 
     name: Google Art
     description: Download a random image from Google Art

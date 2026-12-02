@@ -554,6 +554,64 @@ def find(season: str, moody: bool, keywords: List[str], exclude: set, want: int 
     return result
 
 
+def find_by_title(title: str) -> Optional[Dict]:
+    """Look a painting up by title at each museum and judge it without the
+    people/animal rules (for pieces you asked to keep)."""
+    want = title.lower()
+    cands: List[Dict] = []
+    try:
+        r = requests.post('https://api.artic.edu/api/v1/artworks/search', headers=UA, timeout=30, json={
+            'q': title, 'query': {'term': {'is_public_domain': True}}, 'limit': 10,
+            'fields': ['id', 'title', 'artist_title', 'date_display', 'image_id', 'thumbnail']})
+        for a in (r.json().get('data') or []):
+            if a.get('image_id') and want in (a.get('title') or '').lower():
+                iid = a['image_id']
+                cands.append({'key': f"aic:{a['id']}", 'source': 'Art Institute of Chicago',
+                              'title': a['title'], 'artist': a.get('artist_title') or '',
+                              'date': a.get('date_display') or '', 'tags': [], 'text': '',
+                              'thumb': f'https://www.artic.edu/iiif/2/{iid}/full/400,/0/default.jpg',
+                              'images': [f'https://www.artic.edu/iiif/2/{iid}/full/{s},/0/default.jpg'
+                                         for s in (3000, 1686, 843)],
+                              'page': f"https://www.artic.edu/artworks/{a['id']}"})
+    except (requests.RequestException, ValueError):
+        pass
+    try:
+        r = _get('https://openaccess-api.clevelandart.org/api/artworks/',
+                 params={'q': title, 'cc0': 1, 'has_image': 1, 'limit': 10})
+        for a in (r.json().get('data') or []):
+            pr = (a.get('images') or {}).get('print') or {}
+            if pr.get('url') and want in (a.get('title') or '').lower():
+                cr = a.get('creators') or []
+                cands.append({'key': f"cma:{a['id']}", 'source': 'Cleveland Museum of Art',
+                              'title': a['title'], 'artist': re.sub(r'\s*\(.*$', '', (cr[0].get('description') if cr else '') or ''),
+                              'date': a.get('creation_date') or '', 'tags': [], 'text': '',
+                              'thumb': ((a.get('images') or {}).get('web') or {}).get('url') or pr['url'],
+                              'images': [pr['url']], 'page': a.get('url') or ''})
+    except (requests.RequestException, ValueError):
+        pass
+    try:
+        r = _get('https://collectionapi.metmuseum.org/public/collection/v1.1/search',
+                 params={'hasImages': 'true', 'q': title, 'limit': 10, 'offset': 0})
+        for oid in (r.json().get('objectIDs') or [])[:10]:
+            m = _resolve_met({'key': f'met:{oid}'})
+            if m and not m.get('error') and want in (m.get('title') or '').lower():
+                cands.append(m)
+    except (requests.RequestException, ValueError):
+        pass
+    for c in cands:
+        try:
+            img = Image.open(BytesIO(_get(c['thumb']).content))
+            stats = image_stats(img)
+        except Exception:
+            continue
+        season = guess_season(c, stats)
+        rec = dict(c)
+        rec.update({'ok': True, 'season': season, 'stats': stats, 'mood': mood_score(c, stats),
+                    'moody': is_moody(c, stats, season)})
+        return rec
+    return None
+
+
 def download_full(rec: Dict) -> Optional[BytesIO]:
     for url in rec.get('images') or []:
         try:

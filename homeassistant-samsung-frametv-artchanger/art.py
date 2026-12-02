@@ -27,7 +27,8 @@ parser.add_argument('--museum', action='store_true', help='Landscape paintings f
 parser.add_argument('--library', action='store_true', help='Use the season-tagged landscape library in /media/frame/library')
 parser.add_argument('--season', default='auto', help='auto, winter, spring, summer, autumn or any')
 parser.add_argument('--moody', action='store_true', help='Prefer dark, dramatic paintings')
-parser.add_argument('--build-library', type=int, default=0, help='Fill the library up to N paintings per season first')
+parser.add_argument('--build-library', type=int, default=0, help='Fill the library up to N paintings in total first')
+parser.add_argument('--keep-titles', default='', help='Semicolon-separated painting titles to always include in the library')
 parser.add_argument('--debugimage', action='store_true', help='Save downloaded and resized images for inspection')
 
 args = parser.parse_args()
@@ -46,8 +47,8 @@ else:
 logging.basicConfig(level=logging.INFO)
 
 if args.build_library > 0:
-    logging.info(f'Building the landscape library: up to {args.build_library} paintings per season')
-    library.build(per_season=args.build_library, moody=args.moody)
+    logging.info(f'Building the landscape library: up to {args.build_library} paintings')
+    library.build(total=args.build_library, moody=args.moody, keep_titles=args.keep_titles.split(';'))
 
 sources = []
 if args.museum:

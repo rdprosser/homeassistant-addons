@@ -99,12 +99,15 @@ def _reset_if_outdated() -> None:
 BUILDER_NAME = re.compile(r'--(aic|cma|met)\d+\.jpg$')
 
 
-def _remove_orphans() -> None:
-    """Delete builder-made files that have no metadata (left by an interrupted build)."""
+def _remove_orphans(keep_titles: Optional[List[str]] = None) -> None:
+    """Delete builder-made files with no metadata (left by an interrupted build), and
+    pieces that fail the current people/animal rules unless you asked to keep them."""
     items = load_index()
     removed = 0
+    keep_low = [t.lower() for t in keep_titles or []]
     for rel, e in list(items.items()):
-        failed_rules = bool(e.get('key')) and museum._has_any(
+        kept = e.get('keep') or any(t in (e.get('title') or '').lower() for t in keep_low)
+        failed_rules = bool(e.get('key')) and not kept and museum._has_any(
             e.get('title', ''), museum.PEOPLE_WORDS + museum.ANIMAL_SUBJECTS)
         if (not e.get('key') or failed_rules) and BUILDER_NAME.search(rel):
             try:
@@ -123,58 +126,81 @@ def counts() -> Dict[str, int]:
     return {f: sum(1 for e in items.values() if e['season'] == f) for f in FOLDERS}
 
 
-def build(per_season: int = 30, moody: bool = True, max_minutes: int = 40) -> Dict[str, int]:
-    """Fill the library up to `per_season` paintings for each season (and for "any")."""
+def _add(items: Dict[str, Dict], rec: Dict, keep: bool = False) -> bool:
+    data = museum.download_full(rec)
+    if data is None:
+        return False
+    try:
+        framed = Utils.resize_and_crop_image(data)
+    except Exception as e:
+        logging.info(f"Library: could not process {rec['title']}: {e}")
+        return False
+    folder = rec['season'] if rec['season'] in FOLDERS else 'any'
+    name = f"{_slug(rec['title'])}--{_slug(rec['artist'])}--{rec['key'].replace(':', '')}.jpg"
+    os.makedirs(os.path.join(LIB_DIR, folder), exist_ok=True)
+    with open(os.path.join(LIB_DIR, folder, name), 'wb') as f:
+        f.write(framed.getvalue())
+    rel = f'{folder}/{name}'
+    items[rel] = {'file': rel, 'key': rec['key'], 'title': rec['title'],
+                  'artist': rec['artist'], 'date': rec.get('date', ''),
+                  'source': rec['source'], 'page': rec.get('page', ''),
+                  'season': folder, 'mood': rec['mood'], 'moody': rec['moody'],
+                  'brightness': rec['stats']['lum'], 'keep': keep}
+    save_index(items)
+    logging.info(f"Library + [{folder}] \"{rec['title']}\" by {rec['artist']}{' (kept by request)' if keep else ''}")
+    return True
+
+
+def build(total: int = 300, moody: bool = True, max_minutes: int = 120,
+          keep_titles: Optional[List[str]] = None) -> Dict[str, int]:
+    """Fill the library up to `total` paintings.
+
+    Each season gets up to a fifth of the total (seasonal landscapes without people
+    are scarce, so these usually come up short); the "any" folder fills the rest.
+    Titles in `keep_titles` are added even if they break the people/animal rules.
+    """
     deadline = time.time() + max_minutes * 60
+    keep_titles = [t.strip() for t in (keep_titles or []) if t.strip()]
     _reset_if_outdated()
-    _remove_orphans()
+    _remove_orphans(keep_titles)
     items = load_index()
     have_keys = {e.get('key') for e in items.values() if e.get('key')}
     added = 0
+
+    for title in keep_titles:
+        if any(title.lower() in (e.get('title') or '').lower() for e in items.values()):
+            continue
+        rec = museum.find_by_title(title)
+        if rec and rec['key'] not in have_keys and _add(items, rec, keep=True):
+            have_keys.add(rec['key'])
+            added += 1
+        elif not rec:
+            logging.warning(f'Library: could not find "{title}" at the museums')
+
+    per_season = max(5, total // 5)
     for season in ('winter', 'autumn', 'spring', 'summer', 'any'):
-        need = per_season - sum(1 for e in items.values() if e['season'] == season)
+        have = sum(1 for e in items.values() if e['season'] == season)
+        need = (total - len(items)) if season == 'any' else min(per_season - have, total - len(items))
         if need <= 0:
             continue
         logging.info(f'Library: looking for {need} {season} paintings...')
-        # Season-specific pieces are rarer, so look harder for them.
         picks = museum.find(season, moody, [], exclude=have_keys, want=need,
-                            max_checks=need * 25, allow_any_season=False)
+                            max_checks=need * 20, allow_any_season=False)
         if len(picks) < need and moody:
             logging.info(f'Library: only {len(picks)} moody {season} pieces, adding some brighter ones')
-            more = museum.find(season, False, [], exclude=have_keys | {p['key'] for p in picks},
-                               want=need - len(picks), max_checks=need * 10, allow_any_season=False)
-            picks += more
+            picks += museum.find(season, False, [], exclude=have_keys | {p['key'] for p in picks},
+                                 want=need - len(picks), max_checks=need * 10, allow_any_season=False)
         for rec in picks:
             if time.time() > deadline:
                 logging.warning('Library: time limit reached, run "Build library" again to continue')
-                save_index(items)
                 return counts()
-            data = museum.download_full(rec)
-            if data is None:
+            if rec['key'] in have_keys:
                 continue
-            try:
-                framed = Utils.resize_and_crop_image(data)
-            except Exception as e:
-                logging.info(f"Library: could not process {rec['title']}: {e}")
-                continue
-            folder = rec['season'] if rec['season'] in FOLDERS else 'any'
-            name = f"{_slug(rec['title'])}--{_slug(rec['artist'])}--{rec['key'].replace(':', '')}.jpg"
-            os.makedirs(os.path.join(LIB_DIR, folder), exist_ok=True)
-            with open(os.path.join(LIB_DIR, folder, name), 'wb') as f:
-                f.write(framed.getvalue())
-            rel = f'{folder}/{name}'
-            items[rel] = {'file': rel, 'key': rec['key'], 'title': rec['title'],
-                          'artist': rec['artist'], 'date': rec.get('date', ''),
-                          'source': rec['source'], 'page': rec.get('page', ''),
-                          'season': folder, 'mood': rec['mood'], 'moody': rec['moody'],
-                          'brightness': rec['stats']['lum']}
-            have_keys.add(rec['key'])
-            added += 1
-            logging.info(f"Library + [{folder}] \"{rec['title']}\" by {rec['artist']}")
-            save_index(items)
-    save_index(items)
+            if _add(items, rec):
+                have_keys.add(rec['key'])
+                added += 1
     c = counts()
-    logging.info(f'Library ready: {added} added, now {c}')
+    logging.info(f'Library ready: {added} added, now {c} ({sum(c.values())} total)')
     return c
 
 

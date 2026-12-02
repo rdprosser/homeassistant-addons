@@ -60,9 +60,9 @@ fi
 # Library build: requested by the dashboard through input_boolean.frame_art_build_library
 if [ "$(ha_state input_boolean.frame_art_build_library)" = "on" ]; then
     SIZE=$(bashio::config 'library_size')
-    case "${SIZE}" in ''|null|*[!0-9]*) SIZE=30 ;; esac
+    case "${SIZE}" in ''|null|*[!0-9]*) SIZE=300 ;; esac
     PARAMS="${PARAMS} --build-library ${SIZE}"
-    echo "Building the landscape library (${SIZE} per season)"
+    echo "Building the landscape library (up to ${SIZE} paintings)"
 fi
 case "${THEME}" in unknown|unavailable|null) THEME="" ;; esac
 if [ -n "${THEME}" ]; then
@@ -71,7 +71,10 @@ else
     echo "No art theme set, picking at random"
 fi
 
-python3 art.py --tvip ${TVIP} ${PARAMS} --theme "${THEME}"
+KEEP=$(bashio::config 'keep_titles')
+case "${KEEP}" in null) KEEP="" ;; esac
+
+python3 art.py --tvip ${TVIP} ${PARAMS} --theme "${THEME}" --keep-titles "${KEEP}"
 
 echo "done, closing now!"
 kill -s SIGHUP 1
