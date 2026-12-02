@@ -96,6 +96,26 @@ def _reset_if_outdated() -> None:
     os.remove(INDEX_PATH)
 
 
+BUILDER_NAME = re.compile(r'--(aic|cma|met)\d+\.jpg$')
+
+
+def _remove_orphans() -> None:
+    """Delete builder-made files that have no metadata (left by an interrupted build)."""
+    items = load_index()
+    removed = 0
+    for rel, e in list(items.items()):
+        if not e.get('key') and BUILDER_NAME.search(rel):
+            try:
+                os.remove(os.path.join(LIB_DIR, rel))
+                removed += 1
+            except OSError:
+                pass
+            items.pop(rel)
+    if removed:
+        logging.info(f'Library: removed {removed} leftover files from an interrupted build')
+        save_index(items)
+
+
 def counts() -> Dict[str, int]:
     items = load_index()
     return {f: sum(1 for e in items.values() if e['season'] == f) for f in FOLDERS}
@@ -105,6 +125,7 @@ def build(per_season: int = 30, moody: bool = True, max_minutes: int = 40) -> Di
     """Fill the library up to `per_season` paintings for each season (and for "any")."""
     deadline = time.time() + max_minutes * 60
     _reset_if_outdated()
+    _remove_orphans()
     items = load_index()
     have_keys = {e.get('key') for e in items.values() if e.get('key')}
     added = 0
@@ -148,8 +169,7 @@ def build(per_season: int = 30, moody: bool = True, max_minutes: int = 40) -> Di
             have_keys.add(rec['key'])
             added += 1
             logging.info(f"Library + [{folder}] \"{rec['title']}\" by {rec['artist']}")
-            if added % 5 == 0:
-                save_index(items)
+            save_index(items)
     save_index(items)
     c = counts()
     logging.info(f'Library ready: {added} added, now {c}')
