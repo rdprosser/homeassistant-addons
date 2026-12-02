@@ -153,6 +153,7 @@ def counts() -> Dict[str, int]:
 
 
 def _add(items: Dict[str, Dict], rec: Dict, keep: bool = False) -> bool:
+    rec = dict(rec, title=re.sub(r'\s*<.*$', '', rec.get('title') or '').strip() or 'Untitled')
     nt = museum.same_key(rec.get('title', ''), rec.get('artist', ''))
     if not keep and len(nt) > 4 and any(museum.same_key(e.get('title', ''), e.get('artist', '')) == nt
                                          for e in items.values()):

@@ -533,7 +533,7 @@ def load_pool(force: bool = False) -> List[Dict]:
 
 # --------------------------------------------------------------------------- judging a piece
 
-COPY_WORDS = ['kopie', 'copy', 'copie', 'replica', 'detail', 'ausschnitt', 'reproduction',
+COPY_WORDS = ['with frame', 'mit rahmen', 'framed', 'kopie', 'copy', 'copie', 'replica', 'detail', 'ausschnitt', 'reproduction',
               'style of', 'follower of', 'circle of', 'after ', 'nach ', 'workshop of', 'school of']
 
 
