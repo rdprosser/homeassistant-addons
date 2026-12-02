@@ -28,6 +28,8 @@ parser.add_argument('--library', action='store_true', help='Use the season-tagge
 parser.add_argument('--season', default='auto', help='auto, winter, spring, summer, autumn or any')
 parser.add_argument('--moody', action='store_true', help='Prefer dark, dramatic paintings')
 parser.add_argument('--build-library', type=int, default=0, help='Fill the library up to N paintings in total first')
+parser.add_argument('--color-tone', type=int, default=None, help='Set the Art Mode colour tone (-5..5) first')
+parser.add_argument('--settings-only', action='store_true', help='Only apply TV settings, do not change the art')
 parser.add_argument('--keep-titles', default='', help='Semicolon-separated painting titles to always include in the library')
 parser.add_argument('--debugimage', action='store_true', help='Save downloaded and resized images for inspection')
 
@@ -45,6 +47,41 @@ else:
 
 # Increase debug level
 logging.basicConfig(level=logging.INFO)
+
+def log_art_settings(tv) -> None:
+    """Write the TV's Art Mode picture settings to the log (brightness, colour tone, sensor)."""
+    try:
+        settings = tv.art().get_artmode_settings()
+        if isinstance(settings, list):
+            summary = {s.get('item'): s.get('value') for s in settings if isinstance(s, dict)}
+        else:
+            summary = settings
+        logging.info(f'TV Art Mode settings: {json.dumps(summary)}')
+    except Exception as e:
+        logging.info(f'Could not read Art Mode settings ({e}); trying single values')
+        for name in ('get_brightness', 'get_color_temperature', 'get_brightness_sensor_setting'):
+            try:
+                logging.info(f'TV {name[4:]}: {getattr(tv.art(), name)()}')
+            except Exception as e2:
+                logging.info(f'TV {name[4:]}: unavailable ({e2})')
+
+
+def apply_tv_settings() -> None:
+    for ip in (args.tvip.split(',') if args.tvip else []):
+        tv = SamsungTVWS(ip)
+        if args.color_tone is not None:
+            v = max(-5, min(5, args.color_tone))
+            try:
+                tv.art().set_color_temperature(v)
+                logging.info(f'Set Art Mode colour tone to {v} on {ip}')
+            except Exception as e:
+                logging.error(f'Could not set colour tone on {ip}: {e}')
+        log_art_settings(tv)
+
+
+if args.settings_only:
+    apply_tv_settings()
+    sys.exit(0)
 
 if args.build_library > 0:
     logging.info(f'Building the landscape library: up to {args.build_library} paintings')
@@ -103,24 +140,6 @@ def process_tv(tv_ip: str, image_data: BytesIO, file_type: str, image_url: str, 
         if not args.upload_all:
             logging.info(f'Setting existing image on TV at {tv_ip}, skipping upload')
             tv.art().select_image(remote_filename, show=True)
-
-def log_art_settings(tv) -> None:
-    """Write the TV's Art Mode picture settings to the log (brightness, colour tone, sensor)."""
-    try:
-        settings = tv.art().get_artmode_settings()
-        if isinstance(settings, list):
-            summary = {s.get('item'): s.get('value') for s in settings if isinstance(s, dict)}
-        else:
-            summary = settings
-        logging.info(f'TV Art Mode settings: {json.dumps(summary)}')
-    except Exception as e:
-        logging.info(f'Could not read Art Mode settings ({e}); trying single values')
-        for name in ('get_brightness', 'get_color_temperature', 'get_brightness_sensor_setting'):
-            try:
-                logging.info(f'TV {name[4:]}: {getattr(tv.art(), name)()}')
-            except Exception as e2:
-                logging.info(f'TV {name[4:]}: unavailable ({e2})')
-
 
 def get_image_for_tv(tv_ip: str):
     order = random.sample(sources, len(sources))
