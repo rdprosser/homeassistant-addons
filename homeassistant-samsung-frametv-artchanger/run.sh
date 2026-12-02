@@ -74,6 +74,10 @@ fi
 # Art Mode colour tone from helper input_number.frame_art_color_tone (-5..5)
 TONE=$(ha_state input_number.frame_art_color_tone)
 case "${TONE}" in ''|unknown|unavailable|null) ;; *) PARAMS="${PARAMS} --color-tone ${TONE%.*}" ;; esac
+if [ "$(ha_state input_boolean.frame_art_previous)" = "on" ]; then
+    PARAMS="${PARAMS} --previous"
+    echo "Going back to the previous artwork"
+fi
 if [ "$(ha_state input_boolean.frame_art_settings_only)" = "on" ]; then
     PARAMS="${PARAMS} --settings-only"
     echo "Applying TV settings only"

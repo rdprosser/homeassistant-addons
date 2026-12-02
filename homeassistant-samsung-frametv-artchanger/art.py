@@ -29,6 +29,7 @@ parser.add_argument('--season', default='auto', help='auto, winter, spring, summ
 parser.add_argument('--moody', action='store_true', help='Prefer dark, dramatic paintings')
 parser.add_argument('--build-library', type=int, default=0, help='Fill the library up to N paintings in total first')
 parser.add_argument('--color-tone', type=int, default=None, help='Set the Art Mode colour tone (-5..5) first')
+parser.add_argument('--previous', action='store_true', help='Put the previously shown upload back on the TV')
 parser.add_argument('--settings-only', action='store_true', help='Only apply TV settings, do not change the art')
 parser.add_argument('--keep-titles', default='', help='Semicolon-separated painting titles to always include in the library')
 parser.add_argument('--debugimage', action='store_true', help='Save downloaded and resized images for inspection')
@@ -81,6 +82,26 @@ def apply_tv_settings() -> None:
 
 if args.settings_only:
     apply_tv_settings()
+    sys.exit(0)
+
+if args.previous:
+    ids = [u.get('remote_filename') for u in uploaded_files if u.get('remote_filename')]
+    if len(ids) < 2:
+        logging.error('No previous artwork recorded')
+        sys.exit(0)
+    prev = ids[-2]
+    for ip in (args.tvip.split(',') if args.tvip else []):
+        try:
+            SamsungTVWS(ip).art().select_image(prev, show=True)
+            logging.info(f'Back to previous artwork {prev} on {ip}')
+        except Exception as e:
+            logging.error(f'Could not select previous artwork {prev}: {e}')
+            sys.exit(0)
+    # swap the last two, so pressing Previous again goes back to where you were
+    i = max(i for i, u in enumerate(uploaded_files) if u.get('remote_filename') == prev)
+    uploaded_files.append(uploaded_files.pop(i))
+    with open(upload_list_path, 'w') as f:
+        json.dump(uploaded_files, f)
     sys.exit(0)
 
 if args.build_library > 0:
